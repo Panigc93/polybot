@@ -1,0 +1,96 @@
+ANÁLISIS EXHAUSTIVO — 516 TRADES
+Fecha: 2026-04-01
+=====================================
+
+## SIMULACIÓN DE FILTROS
+
+| Configuración       | Trades | WR     | PnL     |
+|---------------------|--------|--------|---------|
+| Sin filtros         | 516    | 80.6%  | +$610   |
+| Excluir 04h         | 491    | 81.9%  | +$809   |  <-- MEJOR
+| buy >= 0.70         | 420    | 84.0%  | +$479   |
+| Ambos filtros       | 399    | 85.0%  | +$579   |
+
+=====================================
+
+## CONCLUSIONES
+
+### 1. El bloqueo del 04h es el único "free lunch"
+Es el único filtro que mejora WR Y PnL simultáneamente:
+- +1.3pp de WR (80.6% → 81.9%)
+- +$198 de PnL real (+$610 → +$809)
+
+Todos los demás filtros mejoran WR a costa de PnL neto.
+
+### 2. El filtro de buy_price mínimo NO es recomendable
+Subir el umbral a 0.70 sube el WR al 84% pero el PnL baja a +$479 vs +$610 sin filtro.
+Perdemos $130 reales por "limpiar" la estadística. No interesa.
+
+### 3. La paradoja del edge es estructural
+Edge alto = buy_price bajo = más incertidumbre de mercado.
+No es un bug del modelo. Es una propiedad de los mercados binarios.
+El modelo acierta más cuando el mercado ya tiene alta confianza (buy_price alto).
+
+### 4. Las horas malas fuera del 04h NO son estructurales
+11h, 20h, 21h con PnL negativo desaparecen al ampliar la ventana temporal.
+Son ruido estadístico, no patrones de mercado. No hay que filtrarlas.
+
+### 5. El 04h SÍ es estructural — confirmado por Binance
+Chop ratio del 04h CEST en 7 días de datos Binance: 0.560 (el más alto del día).
+Significa que los candles de 5 minutos revierten más dentro de su propio rango
+en esa hora que en cualquier otra. El mercado chopea, el modelo no tiene edge real.
+
+Para referencia, el chop ratio de otras horas problem:
+- 04h: 0.560  ← el peor, ESTRUCTURAL
+- 06h: 0.623  ← segundo, vigilar
+
+=====================================
+
+## WR POR TRAMO DE PRECIO (con mínimo para rentabilidad)
+
+| Tramo buy_price | Trades | WR real | WR mínimo para BE | PnL     | ¿Rentable? |
+|-----------------|--------|---------|-------------------|---------|------------|
+| 0.50 - 0.60     | 29     | 62.1%   | >50%              | +$70    | Sí         |
+| 0.60 - 0.70     | 67     | 67.2%   | >60%              | +$60    | Sí         |
+| 0.70 - 0.80     | 219    | 77.6%   | >70%              | +$154   | Sí         |
+| 0.80 - 0.90     | 187    | 91.4%   | >80%              | +$342   | Sí (MEJOR) |
+| 0.90 - 1.00     | 14     | 85.7%   | >90%              | -$17    | NO         |
+
+Nota: Solo el tramo 0.90-1.00 es no rentable (WR 85.7% < 90% break-even).
+Con solo 14 trades la muestra es pequeña — no es concluyente todavía.
+El 0.80-0.90 es el tramo más rentable (+$342, 91.4% WR).
+
+=====================================
+
+## PLAN DE ACCIÓN
+
+### Inmediato (ahora mismo):
+- Implementar bloqueo 04h CEST en bot.py
+- Impacto estimado: +$198 por cada ~500 trades (~$40/mes al ritmo actual)
+- Implementación: 3 líneas de código, riesgo cero
+
+### A ~700 trades:
+- Implementar vol dinámica (rolling realized vol en lugar de 0.12 fijo)
+- Ya guardado en memoria: project_polybot_vol_dinamica.md
+
+### Monitoreo continuo:
+- Vigilar 06h (chop ratio 0.623, actualmente positivo pero es el segundo más alto)
+- Si 06h se vuelve negativo sostenido, considerar bloqueo también
+
+=====================================
+
+## IMPLEMENTACIÓN DEL BLOQUEO 04h
+
+En bot.py, en la función _tick() o donde se evalúan señales, añadir:
+
+    from datetime import datetime
+    import pytz
+
+    cest = pytz.timezone("Europe/Madrid")
+    hora_local = datetime.now(cest).hour
+    if hora_local == 4:
+        return  # Skip — 04h CEST chopeo estructural
+
+=====================================
+
+¿Implementamos el bloqueo del 04h? (sí/no)

@@ -1,0 +1,18 @@
+# Credenciales — NUNCA subir
+.env
+
+# Estado de ejecución
+state.json
+logs/
+logs_backup_*/
+
+# Python
+__pycache__/
+*.pyc
+*.pyo
+*.egg-info/
+.venv/
+venv/
+
+# Workflow interno
+.ec-state/
