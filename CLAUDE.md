@@ -1,54 +1,64 @@
-# PolyBot — Contexto para Claude Code
+# CLAUDE.md
 
-## Qué es esto
+This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
 
-Bot de trading ficticio (DRY RUN) que opera mercados de predicción BTC Up/Down en Polymarket.
-Detecta cuando BTC se mueve en Binance pero Polymarket aún no ha ajustado precio (~55s de lag de market makers).
-Entra en la dirección correcta y cobra cuando el mercado resuelve.
+## What is this
 
-**No hay dinero real en juego todavía.**
+Dry-run trading bot for Polymarket BTC 5-minute Up/Down prediction markets.
+Exploits ~55s lag between BTC moves on Binance and Polymarket market maker repricing.
+Entry signal: `model_prob >= 80%` AND `edge >= 5%`. Quarter-Kelly sizing ($5-$25). Hold to resolution.
 
----
+**No real money yet** — `DRY_RUN=true`.
 
-## Cómo funciona
+## Commands
 
-- Cada 5 minutos hay un mercado nuevo: "¿BTC sube o baja en los próximos 5 minutos?"
-- El bot observa el movimiento real de BTC en Binance
-- Si BTC ya se ha movido significativamente pero el mercado de Polymarket no lo refleja aún → hay edge
-- Señal de entrada: `model_prob ≥ 80%` Y `edge (prob - precio_mercado) ≥ 5%`
-- El modelo usa movimiento browniano con vol=0.12 y calcula probabilidad vía CDF normal
-- Sizing: Quarter-Kelly, entre $5 y $25 por trade
-- Hold hasta resolución, sin stops
+```bash
+# Run the bot
+python3 bot.py
 
-**Por qué funciona:** los market makers de Polymarket tardan ~55s en ajustar precios. En ese hueco, el precio de mercado no refleja la realidad de Binance. Ahí está el edge.
+# Service management (production)
+systemctl --user status polybot
+systemctl --user restart polybot
+journalctl --user -u polybot -f
 
----
+# Analysis
+python3 analyze.py sim     # Monte Carlo simulation
+python3 analyze.py logs    # Analyze logs/signals.csv
 
-## Estructura de archivos
-
-```
-polybot/
-├── bot.py              # Main loop (tick cada 5s)
-├── strategy.py         # Modelo Brownian motion + Kelly sizing
-├── executor.py         # Órdenes CLOB (en dry run: simula)
-├── market.py           # Gamma API — descubre mercados activos
-├── price_feed.py       # WebSocket Binance — precio BTC en tiempo real
-├── state.py            # Persiste posición a state.json
-├── tracker.py          # CSV logs en logs/
-├── telegram_notifier.py
-├── analyze.py          # Monte Carlo + análisis de logs
-├── watchdog.sh         # DEPRECATED — reemplazado por systemd
-├── .env                # Config con credenciales reales
-└── logs/
-    ├── bot.log
-    ├── signals.csv
-    ├── trades.csv
-    └── resolutions.csv
+# Quick results
+tail -20 logs/bot.log
 ```
 
----
+## Architecture
 
-## Parámetros clave (.env)
+The bot runs a synchronous tick loop (every 5s) with two WebSocket feeds running in background threads:
+
+```
+bot.py (main loop)
+  ├── price_feed.py    BinancePriceFeed — WS btcusdt@trade, REST fallback
+  ├── poly_feed.py     PolymarketFeed — WS CLOB prices, REST fallback via market.py
+  ├── orderbook.py     Order book availability — public CLOB REST (works dry run + live)
+  ├── strategy.py      evaluate() → TradeSignal or None
+  ├── executor.py      Executor.buy() → OrderResult (dry run simulates, live uses py-clob-client)
+  ├── state.py         JSON persistence (state.json) — survives crashes
+  ├── tracker.py       CSV append to logs/{signals,trades,resolutions,sessions}.csv
+  └── telegram_notifier.py   fire-and-forget alerts via urllib
+```
+
+**Tick flow:** New window detected → cache opening BTC price → settle previous position → evaluate signal → check order book availability → enter trade if conditions met.
+
+**Key design decisions:**
+- `opening_price` is cached in `PolyBot`, not in `MarketWindow` (which is recreated each tick)
+- Position guard: `not position.settled` prevents double-trading same window
+- Executor uses integer shares to avoid CLOB float precision rejection
+- Fill verification via USDC balance delta (not order API) — catches ghost fills
+- `UNVERIFIED_BUY` never cancelled — recovered at next window boundary
+- Dry-run settlement queries Gamma API for real resolution outcome (calibration data)
+- Order book availability check uses public CLOB REST API — works identically in dry run and live
+
+**Safety systems:** daily loss limit, circuit breaker (N consecutive losses → pause), stale price guard (>5s), 04h hour filter, price bucket 0.50-0.55 filter, Polymarket $5 minimum notional guard.
+
+## Configuration (.env)
 
 ```
 DRY_RUN=true
@@ -58,87 +68,25 @@ CIRCUIT_BREAKER_LOSSES=5
 CIRCUIT_BREAKER_PAUSE=1800
 TICK_INTERVAL=5.0
 RESOLUTION_TIMEOUT=300
-TELEGRAM_BOT_TOKEN=configurado
-TELEGRAM_CHAT_ID=configurado
+TELEGRAM_BOT_TOKEN=...
+TELEGRAM_CHAT_ID=...
 ```
 
----
+To go live: `DRY_RUN=false` + set `PRIVATE_KEY` (and optionally `SAFE_ADDRESS`).
 
-## Estado del proceso
+## Results (updated 2026-04-06)
 
-El bot corre como **servicio systemd** (no como proceso manual):
+245 trades | 203 wins (83%) | 42 losses | Net: +$451.81 on $100 initial bankroll (~$551.81)
 
-```bash
-systemctl --user status polybot       # ver estado
-systemctl --user restart polybot      # reiniciar
-systemctl --user stop polybot         # parar
-journalctl --user -u polybot -f       # logs en tiempo real
-```
+## Known bugs (resolved)
 
-El bot de Telegram (puente Claude ↔ Telegram) corre con **PM2**:
-
-```bash
-pm2 status                            # ver estado
-pm2 restart telegram-claude           # reiniciar
-pm2 logs telegram-claude              # logs
-```
-
-Ambos arrancan automáticamente al iniciar el sistema.
-
----
-
-## Resultados (actualizado 2026-04-06)
-
-- **245 trades | 203 wins (83%) | 42 losses**
-- Ganado: ~$1,125 ficticio
-- Perdido: ~$673 ficticio
-- **Net: +$451.81** sobre $100 iniciales (bankroll: ~$551.81)
-
----
-
-## Bugs resueltos
-
-- **Double-trade**: guard cambiado a `not position.settled`
-- **opening_price None**: se cachea en `self.opening_price` en el bot, no en `MarketWindow` (que se recrea cada tick)
-- **executor dry_run precio**: usa precio real del mercado pasado como parámetro
-- **_settle dry_run**: consulta Gamma API para outcome real (`outcomePrices=['1','0']` = resuelto)
-
----
-
-## Ver resultados rápido
-
-```bash
-# Resumen de trades
-grep -E "WIN:|LOSS:" logs/bot.log | python3 -c "
-import sys, re
-wins, losses, gain, loss = 0, 0, 0.0, 0.0
-for line in sys.stdin:
-    m = re.search(r'\\\$[\d.]+ → \\\$([\d.]+) \(([+-][\d.]+)\)', line)
-    if m:
-        delta = float(m.group(2))
-        if 'WIN:' in line: wins += 1; gain += delta
-        else: losses += 1; loss += delta
-total = wins + losses
-print(f'{total} trades | {wins} wins ({wins/total*100:.0f}%) | {losses} losses | Net: +\${gain+loss:.2f}')
-"
-
-# Últimos movimientos
-tail -20 logs/bot.log
-```
-
----
-
-## Próximos pasos
-
-1. Acumular ~50 trades para calibrar vol=0.12 vs volatilidad real de BTC
-2. Analizar los 3 losses: ¿timeout real o mercado que fue en contra?
-3. Cuando se quiera ir live: cambiar `DRY_RUN=false` y añadir `PRIVATE_KEY` real en `.env`
-4. Considerar ajustar `RESOLUTION_TIMEOUT` (actualmente 300s)
-
----
+- **Double-trade**: guard changed to `not position.settled`
+- **opening_price None**: cached in `self.opening_price` on bot, not `MarketWindow`
+- **executor dry_run price**: uses real market price passed as parameter
+- **_settle dry_run**: queries Gamma API for real outcome (`outcomePrices=['1','0']` = resolved)
 
 ## Telegram
 
-- Las alertas de trades (WIN/LOSS/BUY) las manda directamente `bot.py` via `telegram_notifier.py`
-- El bot interactivo (responde mensajes, tiene GSD, pause, etc.) es el proyecto `~/claude-telegram-gsd`
+- Trade alerts (WIN/LOSS/BUY) sent by `bot.py` via `telegram_notifier.py`
+- Interactive bot (Claude bridge) is a separate project at `~/claude-telegram-gsd`
 - Bot: `@ClaudioPani_bot`

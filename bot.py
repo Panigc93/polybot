@@ -30,6 +30,7 @@ from poly_feed import PolymarketFeed
 from market import fetch_market_by_slug, MarketWindow
 from strategy import StrategyConfig, TradingStats, evaluate, get_skip_reason
 from executor import Executor, OrderResult
+from orderbook import get_order_availability, log_availability
 import telegram_notifier as tg
 import tracker
 
@@ -304,61 +305,148 @@ class PolyBot:
         )
         print(f"  Sizing: ${signal.kelly_size:.2f} @ ~${signal.market_price:.3f}")
 
-        result: OrderResult = self.executor.buy(
-            token_id, signal.kelly_size, price=signal.market_price,
-        )
+        # Batch buy: fill what the book has, retry remainder up to max_orders
+        # Constraint: min $5 per lot, so max_orders = kelly_size / min_bet
+        min_lot = self.config.min_bet  # $5
+        max_orders = max(1, int(signal.kelly_size / min_lot))
+        remaining_usd = signal.kelly_size
+        fills = []  # list of OrderResult
+        total_shares = 0.0
+        total_spent = 0.0
+        last_order_id = ""
+        any_unverified = False
 
-        # Log signal regardless of outcome
+        for batch in range(max_orders):
+            if remaining_usd < min_lot:
+                break
+
+            avail = get_order_availability(token_id, "BUY", max_usd=remaining_usd)
+            if not avail or not avail.has_liquidity:
+                if batch == 0:
+                    print(f"  SKIP: no liquidity in order book")
+                    tracker.log_signal(
+                        slug=market.slug, side=signal.side, btc_price=btc_price,
+                        opening_price=self.opening_price, btc_delta_pct=signal.btc_delta_pct,
+                        true_prob=signal.true_prob, market_price=signal.market_price,
+                        edge=signal.edge, kelly_size=signal.kelly_size,
+                        seconds_remaining=signal.seconds_remaining,
+                        traded=False, skip_reason="no_liquidity",
+                    )
+                    return
+                print(f"  Batch {batch+1}: no more liquidity, stopping")
+                break
+
+            print(f"  {log_availability(avail, label=f'batch {batch+1}')}")
+
+            # Edge check against real book price (each batch — later levels may be worse)
+            if avail.avg_price > 0:
+                effective_edge = signal.true_prob - avail.avg_price
+                if effective_edge < self.config.min_edge:
+                    if batch == 0:
+                        print(f"  SKIP: book price ${avail.avg_price:.3f} erodes edge to {effective_edge:.1%}")
+                        tracker.log_signal(
+                            slug=market.slug, side=signal.side, btc_price=btc_price,
+                            opening_price=self.opening_price, btc_delta_pct=signal.btc_delta_pct,
+                            true_prob=signal.true_prob, market_price=avail.avg_price,
+                            edge=effective_edge, kelly_size=signal.kelly_size,
+                            seconds_remaining=signal.seconds_remaining,
+                            traded=False, skip_reason="edge_eroded_by_book",
+                        )
+                        return
+                    print(f"  Batch {batch+1}: edge eroded to {effective_edge:.1%}, stopping")
+                    break
+
+            # Order size: what the book can fill (capped to remaining)
+            order_usd = min(remaining_usd, avail.total_cost_usd)
+            if order_usd < min_lot:
+                if batch == 0:
+                    print(f"  SKIP: fillable ${order_usd:.2f} < min lot ${min_lot:.0f}")
+                    tracker.log_signal(
+                        slug=market.slug, side=signal.side, btc_price=btc_price,
+                        opening_price=self.opening_price, btc_delta_pct=signal.btc_delta_pct,
+                        true_prob=signal.true_prob, market_price=signal.market_price,
+                        edge=signal.edge, kelly_size=signal.kelly_size,
+                        seconds_remaining=signal.seconds_remaining,
+                        traded=False, skip_reason="insufficient_liquidity",
+                    )
+                    return
+                print(f"  Batch {batch+1}: fillable ${order_usd:.2f} < min lot, stopping")
+                break
+
+            # Use worst fill price as limit (sweeps all levels up to that price)
+            limit_price = avail.worst_price if avail.worst_price > 0 else signal.market_price
+
+            result = self.executor.buy(token_id, order_usd, price=limit_price)
+
+            if result.success:
+                fills.append(result)
+                total_shares += result.shares
+                total_spent += result.amount_usd
+                remaining_usd -= result.amount_usd
+                last_order_id = result.order_id
+                if result.status == "UNVERIFIED_BUY":
+                    any_unverified = True
+                print(
+                    f"  Batch {batch+1}: {result.shares:.0f} shares @ ${result.price:.3f} "
+                    f"(${result.amount_usd:.2f}) [{result.status}]"
+                )
+                tracker.log_trade(
+                    market.slug, signal.side, token_id, result.price,
+                    result.amount_usd, result.shares, result.order_id,
+                    result.status, result.dry_run,
+                )
+            else:
+                print(f"  Batch {batch+1} failed: {result.error}")
+                break
+
+            # Small delay between batches for book to update (live mode)
+            if remaining_usd >= min_lot and batch < max_orders - 1:
+                time.sleep(1.5)
+
+        # Log signal with aggregate result
+        traded = len(fills) > 0
         tracker.log_signal(
-            slug=market.slug,
-            side=signal.side,
-            btc_price=btc_price,
-            opening_price=self.opening_price,
-            btc_delta_pct=signal.btc_delta_pct,
-            true_prob=signal.true_prob,
-            market_price=signal.market_price,
-            edge=signal.edge,
-            kelly_size=signal.kelly_size,
+            slug=market.slug, side=signal.side, btc_price=btc_price,
+            opening_price=self.opening_price, btc_delta_pct=signal.btc_delta_pct,
+            true_prob=signal.true_prob, market_price=signal.market_price,
+            edge=signal.edge, kelly_size=signal.kelly_size,
             seconds_remaining=signal.seconds_remaining,
-            traded=result.success,
-            skip_reason="" if result.success else result.error,
+            traded=traded,
+            skip_reason="" if traded else "all_batches_failed",
         )
 
-        if not result.success:
-            print(f"  Buy failed: {result.error}")
+        if not traded:
             return
 
+        # Aggregate fills into one position
+        avg_price = total_spent / total_shares if total_shares > 0 else signal.market_price
         balance_after = self.executor.get_balance() if not DRY_RUN else 0.0
 
         self.position = Position(
             slug=market.slug,
             token_id=token_id,
             side=signal.side,
-            shares=result.shares,
-            buy_price=result.price,
-            amount_spent=result.amount_usd,
+            shares=total_shares,
+            buy_price=avg_price,
+            amount_spent=total_spent,
             balance_after_buy=balance_after,
             window_end=market.window_end,
-            order_id=result.order_id,
-            verified=(result.status != "UNVERIFIED_BUY"),
+            order_id=last_order_id,
+            verified=not any_unverified,
         )
 
         self.stats.hourly.record_trade(signal.edge, signal.btc_delta_pct)
 
-        tracker.log_trade(
-            market.slug, signal.side, token_id, result.price,
-            result.amount_usd, result.shares, result.order_id,
-            result.status, result.dry_run,
-        )
         tg.trade_alert(
-            signal.side, market.slug, result.price,
-            result.amount_usd, result.shares, signal.edge, result.dry_run,
+            signal.side, market.slug, avg_price,
+            total_spent, total_shares, signal.edge, fills[0].dry_run,
         )
 
-        print(
-            f"  Bought: {result.shares:.0f} shares @ ${result.price:.3f} "
-            f"(${result.amount_usd:.2f}) [{result.status}]"
-        )
+        if len(fills) > 1:
+            print(
+                f"  Total: {total_shares:.0f} shares @ avg ${avg_price:.3f} "
+                f"(${total_spent:.2f}) in {len(fills)} batches"
+            )
         state_store.save(self.opening_price, self.position, self.last_window_ts)
 
     # ------------------------------------------------------------------
