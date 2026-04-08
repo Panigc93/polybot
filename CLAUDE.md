@@ -82,9 +82,11 @@ TELEGRAM_CHAT_ID=...
 
 To go live: `DRY_RUN=false` + set `PRIVATE_KEY` (and optionally `SAFE_ADDRESS`).
 
-## Results (updated 2026-04-09)
+## Status (updated 2026-04-09)
 
-55 trades | 15 wins (27%) | 40 losses | Net: -$166.02 on $100 initial bankroll
+Logs reset. No trades recorded yet in current cycle.
+5 go-live blockers identified (C1, C2, H1, H5, M5) — see [ISSUES.md](ISSUES.md).
+7 dry-run parity gaps tracked — see [DRY_RUN_CONSTRAINTS.md](DRY_RUN_CONSTRAINTS.md).
 
 ## Known bugs (resolved)
 
