@@ -25,6 +25,9 @@ journalctl --user -u polybot -f
 python3 analyze.py sim     # Monte Carlo simulation
 python3 analyze.py logs    # Analyze logs/signals.csv
 
+# Live dashboard
+python3 dashboard.py        # HTTP stats + log viewer on port 3030
+
 # Quick results
 tail -20 logs/bot.log
 ```
@@ -42,7 +45,8 @@ bot.py (main loop)
   ├── executor.py      Executor.buy() → OrderResult (dry run simulates, live uses py-clob-client)
   ├── state.py         JSON persistence (state.json) — survives crashes
   ├── tracker.py       CSV append to logs/{signals,trades,resolutions,sessions}.csv
-  └── telegram_notifier.py   fire-and-forget alerts via urllib
+  ├── telegram_notifier.py   fire-and-forget alerts via urllib
+  └── dashboard.py     Live stats + log viewer HTTP server (port 3030)
 ```
 
 **Tick flow:** New window detected → cache opening BTC price → settle previous position → evaluate signal → check order book availability → enter trade if conditions met.
@@ -55,6 +59,8 @@ bot.py (main loop)
 - `UNVERIFIED_BUY` never cancelled — recovered at next window boundary
 - Dry-run settlement queries Gamma API for real resolution outcome (calibration data)
 - Order book availability check uses public CLOB REST API — works identically in dry run and live
+- Batch buy uses `worst_fill_price` from order book (most expensive level actually needed) as limit price
+- `calculate_order_size` bumps by 1 share if truncation drops below $5 Polymarket minimum (up to 20% over budget)
 
 **Safety systems:** daily loss limit, circuit breaker (N consecutive losses → pause), stale price guard (>5s), 04h hour filter, price bucket 0.50-0.55 filter, Polymarket $5 minimum notional guard.
 
@@ -63,20 +69,22 @@ bot.py (main loop)
 ```
 DRY_RUN=true
 PERIOD_MINUTES=5
-DAILY_LOSS_LIMIT=500.0
+DAILY_LOSS_LIMIT=50.0
 CIRCUIT_BREAKER_LOSSES=5
 CIRCUIT_BREAKER_PAUSE=1800
 TICK_INTERVAL=5.0
 RESOLUTION_TIMEOUT=300
+KELLY_FRACTION=0.125
+MAX_BET=25.0
 TELEGRAM_BOT_TOKEN=...
 TELEGRAM_CHAT_ID=...
 ```
 
 To go live: `DRY_RUN=false` + set `PRIVATE_KEY` (and optionally `SAFE_ADDRESS`).
 
-## Results (updated 2026-04-06)
+## Results (updated 2026-04-09)
 
-245 trades | 203 wins (83%) | 42 losses | Net: +$451.81 on $100 initial bankroll (~$551.81)
+55 trades | 15 wins (27%) | 40 losses | Net: -$166.02 on $100 initial bankroll
 
 ## Known bugs (resolved)
 
