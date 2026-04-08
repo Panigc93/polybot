@@ -93,6 +93,11 @@ To go live: `DRY_RUN=false` + set `PRIVATE_KEY` (and optionally `SAFE_ADDRESS`).
 - **executor dry_run price**: uses real market price passed as parameter
 - **_settle dry_run**: queries Gamma API for real outcome (`outcomePrices=['1','0']` = resolved)
 
+## Open issues
+
+See [ISSUES.md](ISSUES.md) for all open bugs and improvements, prioritized for live deployment.
+See [DRY_RUN_CONSTRAINTS.md](DRY_RUN_CONSTRAINTS.md) for dry-run vs live divergences.
+
 ## Telegram
 
 - Trade alerts (WIN/LOSS/BUY) sent by `bot.py` via `telegram_notifier.py`
