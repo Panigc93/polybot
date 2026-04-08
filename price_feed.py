@@ -75,9 +75,8 @@ class BinancePriceFeed:
                                     self.state.update(price, source="ws")
                                     if self._on_price:
                                         self._on_price(price)
-                    except Exception as e:
+                    except Exception:
                         if self._running:
-                            print(f"[price] WebSocket error: {e}, reconnecting in 3s...")
                             await asyncio.sleep(3)
 
             asyncio.run(connect())

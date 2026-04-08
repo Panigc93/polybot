@@ -70,6 +70,10 @@ def calculate_order_size(price: float, max_usd: float) -> tuple:
             return 0.0, 0.0
     shares = int(max_shares)
     spend = shares * price_cents / 100.0
+    # If truncation drops below Polymarket $5 minimum, add 1 share (up to 20% over budget)
+    if spend < POLY_MIN_NOTIONAL and (shares + 1) * price_cents / 100.0 <= max_usd * 1.20:
+        shares += 1
+        spend = shares * price_cents / 100.0
     if shares < MIN_SHARES:
         return 0.0, 0.0
     return float(shares), spend

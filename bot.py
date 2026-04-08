@@ -45,6 +45,8 @@ TICK_INTERVAL   = float(os.getenv("TICK_INTERVAL", "5.0"))
 DAILY_LOSS_LIMIT        = float(os.getenv("DAILY_LOSS_LIMIT", "50.0"))
 CIRCUIT_BREAKER_LOSSES  = int(os.getenv("CIRCUIT_BREAKER_LOSSES", "5"))
 CIRCUIT_BREAKER_PAUSE   = int(os.getenv("CIRCUIT_BREAKER_PAUSE", "1800"))  # 30 min
+KELLY_FRACTION          = float(os.getenv("KELLY_FRACTION", "0.125"))  # 1/8 Kelly
+MAX_BET                 = float(os.getenv("MAX_BET", "25.0"))
 
 # Resolution timeout: how long after window_end to wait before declaring a loss
 RESOLUTION_TIMEOUT = int(os.getenv("RESOLUTION_TIMEOUT", "300"))  # 5 min
@@ -67,7 +69,7 @@ class Position:
 
 class PolyBot:
     def __init__(self):
-        self.config    = StrategyConfig()
+        self.config    = StrategyConfig(kelly_fraction=KELLY_FRACTION, max_bet=MAX_BET)
         self.stats     = TradingStats()
         self.executor  = Executor(PRIVATE_KEY, SAFE_ADDRESS, dry_run=DRY_RUN)
         self.feed      = BinancePriceFeed()
@@ -143,7 +145,7 @@ class PolyBot:
             print(f"[bot] Restored state from previous run (window_ts={saved_wts})")
 
         print(f"[bot] Balance: ${self.stats.bankroll:.2f} | BTC: ${btc:,.2f}")
-        print(f"[bot] Mode: {'DRY RUN' if DRY_RUN else 'LIVE'} | Period: {PERIOD_MINUTES}m")
+        print(f"[bot] Mode: {'DRY RUN' if DRY_RUN else 'LIVE'} | Period: {PERIOD_MINUTES}m | Kelly: 1/{int(1/KELLY_FRACTION)} (max ${MAX_BET:.0f})")
         tg.startup_alert(DRY_RUN, balance)
 
         while self._running:
@@ -184,14 +186,10 @@ class PolyBot:
 
         # Circuit breaker
         if now < self.circuit_until:
-            remaining = self.circuit_until - now
-            if int(remaining) % 300 < int(TICK_INTERVAL):
-                print(f"[bot] Circuit breaker: {remaining/60:.0f} min remaining")
             return
 
         # Daily loss limit
         if self.daily_loss >= DAILY_LOSS_LIMIT:
-            print(f"[bot] Daily loss limit ${DAILY_LOSS_LIMIT:.0f} reached. Waiting for reset.")
             return
 
         # Get current market — from WS feed (falls back to REST internally)
@@ -255,12 +253,10 @@ class PolyBot:
             )
             if reason:
                 self.stats.hourly.windows_skipped += 1
-                print(f"[bot] SKIP {reason} | t={market.seconds_remaining:.0f}s up={market.up_price:.2f} dn={market.down_price:.2f}")
             return
 
         # Filter: skip 04h CEST (Asian session close creates false momentum)
         if time.localtime().tm_hour == 4:
-            print(f"[bot] SKIP 04h_filter | {signal.side} prob={signal.true_prob:.1%} edge={signal.edge:.1%} t={market.seconds_remaining:.0f}s")
             self.stats.hourly.windows_skipped += 1
             return
 
@@ -373,8 +369,8 @@ class PolyBot:
                 print(f"  Batch {batch+1}: fillable ${order_usd:.2f} < min lot, stopping")
                 break
 
-            # Use worst fill price as limit (sweeps all levels up to that price)
-            limit_price = avail.worst_price if avail.worst_price > 0 else signal.market_price
+            # Use worst fill price (most expensive level actually needed) as limit
+            limit_price = avail.worst_fill_price if avail.worst_fill_price > 0 else signal.market_price
 
             result = self.executor.buy(token_id, order_usd, price=limit_price)
 

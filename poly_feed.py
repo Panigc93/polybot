@@ -131,9 +131,8 @@ class PolymarketFeed:
 
                                 self._handle_message(raw, current_token_up, current_token_down)
 
-                    except Exception as e:
+                    except Exception:
                         if self._running:
-                            print(f"[poly] WebSocket error: {e}, reconnecting in 3s...")
                             await asyncio.sleep(3)
 
             asyncio.run(connect())
@@ -193,11 +192,7 @@ class PolymarketFeed:
         time.sleep(2)
         while self._running:
             try:
-                # Always refresh market to detect window changes
                 self.refresh_market()
-                # Only log REST price if WS is stale
-                if not self.state.is_fresh:
-                    print(f"[poly] REST fallback — WS prices stale")
             except Exception:
                 pass
             time.sleep(5)

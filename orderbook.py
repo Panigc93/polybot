@@ -41,6 +41,7 @@ class OrderAvailability:
     avg_price: float = 0.0
     total_cost_usd: float = 0.0
     unfilled_usd: float = 0.0  # amount that can't be filled (insufficient liquidity)
+    worst_fill_price: float = 0.0  # most expensive level actually touched by fill
 
     @property
     def total_liquidity_usd(self) -> float:
@@ -115,14 +116,16 @@ def parse_levels(raw_levels: list, ascending: bool = True) -> list:
 def calculate_fill(levels: list, max_usd: float) -> tuple:
     """Walk the book to calculate how an order of max_usd would fill.
 
-    Returns (fillable_shares, avg_price, total_cost, unfilled_usd).
+    Returns (fillable_shares, avg_price, total_cost, unfilled_usd, worst_fill_price).
+    worst_fill_price = the most expensive level actually touched by this fill.
     """
     if not levels or max_usd <= 0:
-        return 0.0, 0.0, 0.0, max_usd
+        return 0.0, 0.0, 0.0, max_usd, 0.0
 
     remaining_usd = max_usd
     total_shares = 0.0
     total_cost = 0.0
+    worst_fill_price = 0.0
 
     for level in levels:
         if remaining_usd <= 0:
@@ -135,9 +138,10 @@ def calculate_fill(levels: list, max_usd: float) -> tuple:
         total_shares += fill_shares
         total_cost += cost
         remaining_usd -= cost
+        worst_fill_price = level.price
 
     avg_price = total_cost / total_shares if total_shares > 0 else 0.0
-    return total_shares, avg_price, total_cost, max(0, remaining_usd)
+    return total_shares, avg_price, total_cost, max(0, remaining_usd), worst_fill_price
 
 
 def get_order_availability(
@@ -173,7 +177,7 @@ def get_order_availability(
     if not levels:
         return OrderAvailability(token_id=token_id, side=side.upper(), unfilled_usd=max_usd)
 
-    fillable_shares, avg_price, total_cost, unfilled = calculate_fill(levels, max_usd)
+    fillable_shares, avg_price, total_cost, unfilled, worst_fill = calculate_fill(levels, max_usd)
 
     return OrderAvailability(
         token_id=token_id,
@@ -183,6 +187,7 @@ def get_order_availability(
         avg_price=avg_price,
         total_cost_usd=total_cost,
         unfilled_usd=unfilled,
+        worst_fill_price=worst_fill,
     )
 
 
