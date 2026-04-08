@@ -615,7 +615,11 @@ function updateStats() {
     for (var i = 0; i < keys.length; i++) {
       var sp = document.createElement('span');
       sp.className = 'reason';
-      sp.innerHTML = keys[i] + ' <span class="cnt">' + reasons[keys[i]] + '</span>';
+      sp.textContent = keys[i] + ' ';
+      var cnt = document.createElement('span');
+      cnt.className = 'cnt';
+      cnt.textContent = reasons[keys[i]];
+      sp.appendChild(cnt);
       sr.appendChild(sp);
     }
   });

@@ -33,6 +33,8 @@ class MarketWindow:
 
 
 def current_window_ts(period_minutes: int = 5) -> int:
+    if period_minutes not in PERIOD_SECONDS:
+        raise ValueError(f"Unsupported PERIOD_MINUTES={period_minutes}. Use 5 or 15.")
     period = PERIOD_SECONDS[period_minutes]
     now = int(time.time())
     return now - (now % period)

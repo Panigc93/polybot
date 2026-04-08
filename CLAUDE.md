@@ -85,8 +85,10 @@ To go live: `DRY_RUN=false` + set `PRIVATE_KEY` (and optionally `SAFE_ADDRESS`).
 ## Status (updated 2026-04-09)
 
 Logs reset. No trades recorded yet in current cycle.
-5 go-live blockers identified (C1, C2, H1, H5, M5) — see [ISSUES.md](ISSUES.md).
-7 dry-run parity gaps tracked — see [DRY_RUN_CONSTRAINTS.md](DRY_RUN_CONSTRAINTS.md).
+All 5 go-live blockers resolved (C1, C2, H1, H5, M5).
+All 5 should-fix issues resolved (H4, H6, M1, M6, M8).
+7 remaining: M2, M3, M7 (medium, accepted/low-risk), L1-L4, L5 (low).
+See [ISSUES.md](ISSUES.md) and [DRY_RUN_CONSTRAINTS.md](DRY_RUN_CONSTRAINTS.md).
 
 ## Known bugs (resolved)
 

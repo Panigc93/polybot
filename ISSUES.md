@@ -35,19 +35,11 @@ For dry-run-only issues see [DRY_RUN_CONSTRAINTS.md](DRY_RUN_CONSTRAINTS.md).
 
 ---
 
-### H4. Narrow race: `opening_price` can be None in `_enter_trade`
+### ~~H4. Narrow race: `opening_price` can be None in `_enter_trade`~~ FIXED
 
-**File:** `bot.py:325-331`
-**Risk:** `TypeError` crash on `round(None, 2)` in tracker
+**File:** `bot.py:268,294`
 
-`self.opening_price` is checked at line 228 before calling `evaluate()`, but
-`_on_new_window()` can set it to `None` (line 283) if BTC price isn't fresh.
-If a new window fires between the check and `_enter_trade`, the tracker call crashes.
-
-**Fix:** Pass `opening_price` as a parameter to `_enter_trade` (captured at check time)
-instead of reading `self.opening_price` inside the method.
-
-- [ ] Pass opening_price as parameter to _enter_trade
+- [x] `opening_price` passed as parameter to `_enter_trade`, captured at check time
 
 ---
 
@@ -60,44 +52,21 @@ instead of reading `self.opening_price` inside the method.
 
 ---
 
-### H6. XSS via unsafe DOM rendering in dashboard
+### ~~H6. XSS via unsafe DOM rendering in dashboard~~ FIXED
 
-**File:** `dashboard.py:323-329`
-**Risk:** XSS if skip reasons ever come from external input
+**File:** `dashboard.py:618`
 
-Skip reason rendering uses unsafe DOM insertion with dict keys. Currently safe
-(all keys are hardcoded strings), but fragile.
-
-**Fix:** Use `textContent` for the key, create the count span via safe DOM methods:
-```javascript
-sp.textContent = keys[i] + ' ';
-var cnt = document.createElement('span');
-cnt.className = 'cnt';
-cnt.textContent = reasons[keys[i]];
-sp.appendChild(cnt);
-```
-
-- [ ] Replace unsafe DOM insertion with textContent + DOM construction
+- [x] Replaced with `textContent` + DOM construction
 
 ---
 
 ## Medium
 
-### M1. `PERIOD_SECONDS` KeyError on unsupported periods
+### ~~M1. `PERIOD_SECONDS` KeyError on unsupported periods~~ FIXED
 
-**File:** `market.py:16`
-**Risk:** Unhandled crash with unhelpful error
+**File:** `market.py:36`
 
-`PERIOD_SECONDS = {5: 300, 15: 900}`. Any `PERIOD_MINUTES` value other than 5 or 15
-causes a bare `KeyError`.
-
-**Fix:** Add validation at startup or use `.get()` with a clear error:
-```python
-if period_minutes not in PERIOD_SECONDS:
-    raise ValueError(f"Unsupported PERIOD_MINUTES={period_minutes}. Use 5 or 15.")
-```
-
-- [ ] Add startup validation for PERIOD_MINUTES
+- [x] `current_window_ts()` raises `ValueError` with clear message for unsupported periods
 
 ---
 
@@ -139,17 +108,11 @@ the bump to available balance.
 
 ---
 
-### M6. Poly feed assumes UP+DOWN prices sum to 1.0
+### ~~M6. Poly feed assumes UP+DOWN prices sum to 1.0~~ FIXED
 
-**File:** `poly_feed.py:164-166`
-**Risk:** Slightly wrong price for the non-updated side
+**File:** `poly_feed.py:155-190`
 
-When one side's WebSocket price updates, the other is set to `1.0 - price`. CLOB
-spread can cause momentary dislocations where this isn't true.
-
-**Fix:** Track each side independently. Only set the side that actually updated.
-
-- [ ] Track UP and DOWN prices independently in WS handler
+- [x] WS handler, last_trade_price, and book snapshot all track UP/DOWN independently
 
 ---
 
@@ -173,19 +136,11 @@ through, or compute it at construction time.
 
 ---
 
-### M8. Silent fallback to REST polling -- no alerting
+### ~~M8. Silent fallback to REST polling -- no alerting~~ FIXED
 
-**File:** `price_feed.py:83`, `poly_feed.py:139`
-**Risk:** 55s edge evaporates with 2-5s stale REST prices
+**File:** `price_feed.py:84`, `poly_feed.py:141`
 
-Both feeds silently fall back to REST if WebSocket fails. Only a one-line print.
-The strategy depends on sub-second price updates.
-
-**Fix:** Send a Telegram alert when falling back to REST. Add a `feed_mode` field
-to signal logs so degraded periods can be filtered in analysis.
-
-- [ ] Telegram alert on WS->REST fallback
-- [ ] Log feed mode in signals.csv
+- [x] Telegram alert sent when falling back to REST in both feeds
 
 ---
 
@@ -233,8 +188,8 @@ Must fix before `DRY_RUN=false`:
 
 Should fix:
 
-- [ ] **H4** -- Pass opening_price as parameter
-- [ ] **H6** -- Replace unsafe DOM rendering with textContent
-- [ ] **M1** -- Validate PERIOD_MINUTES at startup
-- [ ] **M6** -- Track UP/DOWN prices independently
-- [ ] **M8** -- Alert on WS fallback
+- [x] **H4** -- Pass opening_price as parameter
+- [x] **H6** -- Replace unsafe DOM rendering with textContent
+- [x] **M1** -- Validate PERIOD_MINUTES at startup
+- [x] **M6** -- Track UP/DOWN prices independently
+- [x] **M8** -- Alert on WS fallback

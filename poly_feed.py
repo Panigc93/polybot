@@ -139,6 +139,11 @@ class PolymarketFeed:
             asyncio.run(connect())
         except ImportError:
             print("[poly] websockets not installed — using REST only")
+            try:
+                from telegram_notifier import error_alert
+                error_alert("Poly price feed: websockets not installed, using REST only (stale prices)")
+            except Exception:
+                pass
 
     def _handle_message(self, raw: str, token_up: str, token_down: str):
         try:
@@ -162,19 +167,20 @@ class PolymarketFeed:
                 price = float(best_bid)
                 up, down, _ = self.state.get()
                 if asset_id == token_up:
-                    self.state.update(price, 1.0 - price, source="ws")
+                    self.state.update(price, down, source="ws")
                 elif asset_id == token_down:
-                    self.state.update(1.0 - price, price, source="ws")
+                    self.state.update(up, price, source="ws")
 
         # Handle last_trade_price event
         elif data.get("event_type") == "last_trade_price":
             asset_id = data.get("asset_id", "")
             price = float(data.get("price", 0))
             if price > 0:
+                up, down, _ = self.state.get()
                 if asset_id == token_up:
-                    self.state.update(price, 1.0 - price, source="ws")
+                    self.state.update(price, down, source="ws")
                 elif asset_id == token_down:
-                    self.state.update(1.0 - price, price, source="ws")
+                    self.state.update(up, price, source="ws")
 
     def _apply_book(self, book: dict, token_up: str, token_down: str):
         asset_id = book.get("asset_id", "")
@@ -183,10 +189,11 @@ class PolymarketFeed:
             return
         # Best bid = highest bid price
         best_bid = max(float(b["price"]) for b in bids)
+        up, down, _ = self.state.get()
         if asset_id == token_up:
-            self.state.update(best_bid, 1.0 - best_bid, source="ws")
+            self.state.update(best_bid, down, source="ws")
         elif asset_id == token_down:
-            self.state.update(1.0 - best_bid, best_bid, source="ws")
+            self.state.update(up, best_bid, source="ws")
 
     def _rest_poll_loop(self):
         """Fallback: refresh market every 5s via REST if WS prices are stale."""

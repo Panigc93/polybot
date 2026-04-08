@@ -322,7 +322,7 @@ class PolyBot:
                     print(f"  SKIP: no liquidity in order book")
                     tracker.log_signal(
                         slug=market.slug, side=signal.side, btc_price=btc_price,
-                        opening_price=self.opening_price, btc_delta_pct=signal.btc_delta_pct,
+                        opening_price=opening_price, btc_delta_pct=signal.btc_delta_pct,
                         true_prob=signal.true_prob, market_price=signal.market_price,
                         edge=signal.edge, kelly_size=signal.kelly_size,
                         seconds_remaining=signal.seconds_remaining,
@@ -342,7 +342,7 @@ class PolyBot:
                         print(f"  SKIP: book price ${avail.avg_price:.3f} erodes edge to {effective_edge:.1%}")
                         tracker.log_signal(
                             slug=market.slug, side=signal.side, btc_price=btc_price,
-                            opening_price=self.opening_price, btc_delta_pct=signal.btc_delta_pct,
+                            opening_price=opening_price, btc_delta_pct=signal.btc_delta_pct,
                             true_prob=signal.true_prob, market_price=avail.avg_price,
                             edge=effective_edge, kelly_size=signal.kelly_size,
                             seconds_remaining=signal.seconds_remaining,
@@ -359,7 +359,7 @@ class PolyBot:
                     print(f"  SKIP: fillable ${order_usd:.2f} < min lot ${min_lot:.0f}")
                     tracker.log_signal(
                         slug=market.slug, side=signal.side, btc_price=btc_price,
-                        opening_price=self.opening_price, btc_delta_pct=signal.btc_delta_pct,
+                        opening_price=opening_price, btc_delta_pct=signal.btc_delta_pct,
                         true_prob=signal.true_prob, market_price=signal.market_price,
                         edge=signal.edge, kelly_size=signal.kelly_size,
                         seconds_remaining=signal.seconds_remaining,
@@ -403,7 +403,7 @@ class PolyBot:
         traded = len(fills) > 0
         tracker.log_signal(
             slug=market.slug, side=signal.side, btc_price=btc_price,
-            opening_price=self.opening_price, btc_delta_pct=signal.btc_delta_pct,
+            opening_price=opening_price, btc_delta_pct=signal.btc_delta_pct,
             true_prob=signal.true_prob, market_price=signal.market_price,
             edge=signal.edge, kelly_size=signal.kelly_size,
             seconds_remaining=signal.seconds_remaining,

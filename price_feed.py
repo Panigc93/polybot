@@ -82,6 +82,11 @@ class BinancePriceFeed:
             asyncio.run(connect())
         except ImportError:
             print("[price] websockets not installed — using REST polling only")
+            try:
+                from telegram_notifier import error_alert
+                error_alert("BTC price feed: websockets not installed, using REST only (stale prices)")
+            except Exception:
+                pass
 
     def _rest_poll_loop(self):
         time.sleep(3)
