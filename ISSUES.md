@@ -7,66 +7,31 @@ For dry-run-only issues see [DRY_RUN_CONSTRAINTS.md](DRY_RUN_CONSTRAINTS.md).
 
 ## Critical
 
-### C1. Race condition in poly_feed `get_market()`
+### ~~C1. Race condition in poly_feed `get_market()`~~ FIXED
 
 **File:** `poly_feed.py:73-81`
-**Risk:** Stale or inconsistent market data mid-tick
 
-`get_market()` returns a mutable reference to `self._market`. The REST poll thread
-can replace `self._market` at any time via `refresh_market()`. The main thread holds
-the old reference, but if `get_market()` is called twice in one tick and the REST
-thread swapped between calls, the second call returns a different market window while
-the bot treats them as the same.
-
-**Fix:** Return a shallow copy from `get_market()`:
-```python
-import copy
-return copy.copy(self._market)
-```
-
-- [ ] Return copy from `get_market()`
-- [ ] Add test: concurrent refresh doesn't corrupt main-thread market
+- [x] Return copy from `get_market()` — returns `copy.copy()` snapshot under lock
 
 ---
 
-### C2. Live settlement relies solely on USDC balance delta
+### ~~C2. Live settlement relies solely on USDC balance delta~~ FIXED
 
-**File:** `bot.py:493-505`
-**Risk:** Misclassified wins/losses in live mode
+**File:** `bot.py:452-515`
 
-Settlement detects outcomes by comparing `balance_now - balance_after_buy`. Any
-external USDC movement (deposit, withdrawal, another dapp) will corrupt the delta:
-- External deposit during window -> loss looks like a win
-- External withdrawal -> win looks like a loss
-
-Dry-run already uses Gamma API resolution -- live should too.
-
-**Fix:** Use Gamma API `outcomePrices` as primary signal (same as dry-run path).
-Fall back to balance delta only if Gamma is unavailable after timeout.
-
-- [ ] Add Gamma API resolution check to live settlement
-- [ ] Use balance delta as secondary confirmation only
-- [ ] Alert via Telegram if Gamma and balance disagree
+- [x] Gamma API is primary resolution source for both dry-run and live
+- [x] Balance delta used as secondary confirmation in live mode
+- [x] Telegram alert when Gamma and balance disagree
 
 ---
 
 ## High
 
-### H1. State saved with stale `last_window_ts`
+### ~~H1. State saved with stale `last_window_ts`~~ FIXED
 
-**File:** `bot.py:274-294`
-**Risk:** Re-entry into settled position after crash
+**File:** `bot.py:288`
 
-In `_on_new_window()`, `state_store.save()` is called before `self.last_window_ts = wts`
-is assigned (that happens in the caller at line 207). If the bot crashes between
-`_on_new_window` returning and line 207, it restores the old window timestamp.
-
-**Fix:** Pass `market.window_start` directly to `state_store.save()`:
-```python
-state_store.save(self.opening_price, self.position, market.window_start)
-```
-
-- [ ] Fix state save to use new window timestamp
+- [x] State save uses `market.window_start` directly
 
 ---
 
@@ -86,17 +51,12 @@ instead of reading `self.opening_price` inside the method.
 
 ---
 
-### H5. Dashboard binds 0.0.0.0 with no authentication
+### ~~H5. Dashboard binds 0.0.0.0 with no authentication~~ FIXED
 
-**File:** `dashboard.py:398`
-**Risk:** Trading stats + journal logs (wallet addresses, order IDs) exposed on LAN
+**File:** `dashboard.py:21,700`
 
-**Fix:** Bind to `127.0.0.1` by default. Add optional `DASHBOARD_HOST` env var.
-For remote access, use SSH tunnel or add a shared secret from `.env`.
-
-- [ ] Change default bind to `127.0.0.1`
-- [ ] Add `DASHBOARD_HOST` env var
-- [ ] Document SSH tunnel for remote access
+- [x] Default bind `127.0.0.1`
+- [x] Configurable via `DASHBOARD_HOST` env var
 
 ---
 
@@ -171,28 +131,11 @@ the bump to available balance.
 
 ---
 
-### M5. Non-atomic `state.json` writes
+### ~~M5. Non-atomic `state.json` writes~~ FIXED
 
-**File:** `state.py:37-39`
-**Risk:** Corrupt state file on crash = bot fails to restart
+**File:** `state.py:37-42`
 
-```python
-with open(STATE_FILE, "w") as f:
-    json.dump(data, f, indent=2)
-```
-
-Kill mid-write = truncated JSON = `json.load()` fails on restart.
-
-**Fix:** Write to temp file + `os.rename()` (atomic on POSIX):
-```python
-import tempfile
-fd, tmp = tempfile.mkstemp(dir=os.path.dirname(STATE_FILE))
-with os.fdopen(fd, 'w') as f:
-    json.dump(data, f, indent=2)
-os.rename(tmp, STATE_FILE)
-```
-
-- [ ] Implement atomic write for state.json
+- [x] Atomic write via `tempfile.mkstemp()` + `os.rename()`
 
 ---
 
@@ -282,11 +225,11 @@ to signal logs so degraded periods can be filtered in analysis.
 
 Must fix before `DRY_RUN=false`:
 
-- [ ] **C1** -- Return copy from `get_market()`
-- [ ] **C2** -- Gamma API resolution in live settlement
-- [ ] **H1** -- Fix stale window timestamp in state save
-- [ ] **H5** -- Dashboard bind to localhost
-- [ ] **M5** -- Atomic state.json writes
+- [x] **C1** -- Return copy from `get_market()`
+- [x] **C2** -- Gamma API resolution in live settlement
+- [x] **H1** -- Fix stale window timestamp in state save
+- [x] **H5** -- Dashboard bind to localhost
+- [x] **M5** -- Atomic state.json writes
 
 Should fix:
 

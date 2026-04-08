@@ -4,6 +4,7 @@ Subscribes to the active BTC Up/Down market and provides live UP/DOWN prices.
 Falls back to Gamma API REST polling (existing market.py) if WebSocket fails.
 """
 
+import copy
 import json
 import time
 import threading
@@ -71,14 +72,14 @@ class PolymarketFeed:
         self._running = False
 
     def get_market(self) -> Optional[MarketWindow]:
-        """Return the current market with live prices injected."""
+        """Return a snapshot of the current market with live prices injected."""
         with self.state._lock:
             if self._market is None:
                 return None
-            # Inject live prices into a copy-like structure
-            self._market.up_price = self.state.up_price
-            self._market.down_price = self.state.down_price
-            return self._market
+            snapshot = copy.copy(self._market)
+            snapshot.up_price = self.state.up_price
+            snapshot.down_price = self.state.down_price
+            return snapshot
 
     def refresh_market(self) -> Optional[MarketWindow]:
         """Fetch the current market via REST and trigger WS resubscription."""

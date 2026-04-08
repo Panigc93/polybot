@@ -265,7 +265,7 @@ class PolyBot:
             self.stats.hourly.windows_skipped += 1
             return
 
-        self._enter_trade(market, signal, btc)
+        self._enter_trade(market, signal, btc, self.opening_price)
 
     # ------------------------------------------------------------------
     # Window transition
@@ -285,13 +285,13 @@ class PolyBot:
         # Settle any position from the previous window that hasn't been settled yet
         if self.position and not self.position.settled:
             self._settle(time.time())
-        state_store.save(self.opening_price, self.position, self.last_window_ts)
+        state_store.save(self.opening_price, self.position, market.window_start)
 
     # ------------------------------------------------------------------
     # Trade entry
     # ------------------------------------------------------------------
 
-    def _enter_trade(self, market: MarketWindow, signal, btc_price: float):
+    def _enter_trade(self, market: MarketWindow, signal, btc_price: float, opening_price: float):
         token_id = market.token_id_up if signal.side == "UP" else market.token_id_down
 
         print(
@@ -449,6 +449,26 @@ class PolyBot:
     # Resolution / settlement
     # ------------------------------------------------------------------
 
+    @staticmethod
+    def _check_gamma_resolution(slug: str, side: str) -> Optional[bool]:
+        """Check Gamma API for market resolution. Returns True/False/None."""
+        import json as _json
+        event = fetch_market_by_slug(slug)
+        if not event:
+            return None
+        mdata = event.get("markets", [{}])[0]
+        op = mdata.get("outcomePrices", "")
+        if isinstance(op, str) and op:
+            op = _json.loads(op)
+        oc = mdata.get("outcomes", "")
+        if isinstance(oc, str) and oc:
+            oc = _json.loads(oc)
+        if isinstance(oc, list) and isinstance(op, list):
+            best_i = max(range(len(op)), key=lambda i: float(op[i]))
+            if float(op[best_i]) >= 0.97:
+                return side == oc[best_i].upper()
+        return None
+
     def _settle(self, now: float):
         pos = self.position
         if not pos or pos.settled:
@@ -461,48 +481,48 @@ class PolyBot:
         # Timed out waiting for resolution
         timed_out = now > pos.window_end + RESOLUTION_TIMEOUT
 
-        if DRY_RUN:
-            # Dry run: check Gamma API for real resolution (calibration data)
-            import json as _json
-            won = None
-            event = fetch_market_by_slug(pos.slug)
-            if event:
-                mdata = event.get("markets", [{}])[0]
-                op = mdata.get("outcomePrices", "")
-                if isinstance(op, str) and op:
-                    op = _json.loads(op)
-                oc = mdata.get("outcomes", "")
-                if isinstance(oc, str) and oc:
-                    oc = _json.loads(oc)
-                if isinstance(oc, list) and isinstance(op, list):
-                    # >= 0.97: oracle may lag but market prices usually jump fast
-                    best_i = max(range(len(op)), key=lambda i: float(op[i]))
-                    if float(op[best_i]) >= 0.97:
-                        won = (pos.side == oc[best_i].upper())
-            if won is None:
-                if not timed_out:
-                    return  # market not resolved yet, retry next tick
-                import random
-                won = random.random() < 0.60  # fallback if API unavailable
-            received = pos.shares * 1.0 if won else 0.0
+        # Primary: check Gamma API for resolution (both dry-run and live)
+        won = self._check_gamma_resolution(pos.slug, pos.side)
+
+        if won is not None:
+            if DRY_RUN:
+                received = pos.shares * 1.0 if won else 0.0
+            else:
+                # Live: use actual balance delta as received amount
+                balance_now = self.executor.get_balance()
+                balance_received = max(0.0, balance_now - pos.balance_after_buy)
+                received = balance_received if won else 0.0
+                # Cross-check: warn if Gamma and balance disagree
+                balance_says_win = balance_received >= pos.amount_spent * 0.80
+                if balance_says_win != won:
+                    msg = f"Gamma says {'WIN' if won else 'LOSS'} but balance delta=${balance_received:.2f} disagrees"
+                    print(f"[bot] WARNING: {msg}")
+                    tg.error_alert(msg)
             profit = received - pos.amount_spent
             self._record_result(pos, received, profit, won)
             return
 
-        # Live: detect resolution via USDC balance change
-        balance_now = self.executor.get_balance()
-        received = max(0.0, balance_now - pos.balance_after_buy)
+        # Gamma unavailable — not resolved yet
+        if not timed_out:
+            return  # retry next tick
 
-        if received >= pos.amount_spent * 0.80:
-            # Got back more than 80% of spend → WIN
+        # Timed out: fallback differs by mode
+        if DRY_RUN:
+            import random
+            won = random.random() < 0.60  # fallback if API unavailable
+            received = pos.shares * 1.0 if won else 0.0
             profit = received - pos.amount_spent
-            self._record_result(pos, received, profit, won=True)
-
-        elif timed_out:
-            # Window is long gone, no payout received → LOSS
-            self._record_result(pos, received=0.0, profit=-pos.amount_spent, won=False)
-
-        # else: not yet resolved, try again next tick
+            self._record_result(pos, received, profit, won)
+        else:
+            # Live fallback: use balance delta as last resort
+            balance_now = self.executor.get_balance()
+            received = max(0.0, balance_now - pos.balance_after_buy)
+            if received >= pos.amount_spent * 0.80:
+                profit = received - pos.amount_spent
+                self._record_result(pos, received, profit, won=True)
+            else:
+                tg.error_alert(f"Settlement timeout: Gamma unavailable, balance delta=${received:.2f} for {pos.slug}")
+                self._record_result(pos, received=0.0, profit=-pos.amount_spent, won=False)
 
     def _record_result(self, pos: Position, received: float, profit: float, won: bool):
         pos.settled = True

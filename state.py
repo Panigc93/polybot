@@ -6,6 +6,7 @@ Prevents double-trading the same window after a crash.
 
 import json
 import os
+import tempfile
 import time
 
 
@@ -34,8 +35,11 @@ def save(opening_price, position, last_window_ts: int):
             "settled": position.settled,
         }
     try:
-        with open(STATE_FILE, "w") as f:
+        dir_name = os.path.dirname(STATE_FILE) or "."
+        fd, tmp = tempfile.mkstemp(dir=dir_name, suffix=".tmp")
+        with os.fdopen(fd, "w") as f:
             json.dump(data, f, indent=2)
+        os.rename(tmp, STATE_FILE)
     except Exception as e:
         print(f"[state] Save failed: {e}")
 
