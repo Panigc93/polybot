@@ -274,11 +274,27 @@ HTML = r"""<!DOCTYPE html>
   #refresh-status { color: #444; font-size: 10px; margin-left: 8px; }
 
   @media (max-width: 600px) {
+    html, body { height: auto; overflow: auto; -webkit-overflow-scrolling: touch; }
     body { font-size: 11px; }
     .card-grid { grid-template-columns: repeat(2, 1fr); gap: 6px; padding: 8px; }
-    .card .value { font-size: 15px; }
-    #price-chart { height: 180px; }
-    #log { padding: 8px; line-height: 1.5; max-height: calc(100vh - 80px); }
+    .card { padding: 8px 10px; }
+    .card .label { font-size: 9px; }
+    .card .value { font-size: 14px; }
+    .card .sub { font-size: 9px; }
+    #price-chart { height: 160px; }
+    #chart-wrap { padding: 0 8px 8px; }
+    #chart-legend { font-size: 9px; gap: 10px; padding: 6px 0 2px; }
+    #log-wrap { flex: none; min-height: 0; }
+    #log {
+      padding: 8px; line-height: 1.5; font-size: 10px;
+      max-height: none; height: 50vh; overflow-y: auto;
+      word-break: break-all;
+    }
+    #log-toolbar { padding: 6px 8px; }
+    #refresh-btn { padding: 6px 16px; font-size: 12px; }
+    .section-hdr { padding: 6px 8px; }
+    #skip-reasons { padding: 6px 8px; }
+    #skip-reasons .reason { font-size: 9px; padding: 2px 6px; }
   }
 </style>
 </head>
