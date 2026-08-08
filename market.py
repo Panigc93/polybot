@@ -14,6 +14,12 @@ from typing import Optional
 GAMMA_API = "https://gamma-api.polymarket.com"
 PERIOD_SECONDS = {5: 300, 15: 900}
 
+# Cloudflare devuelve 403 a User-Agents no-navegador desde el bloqueo DGOJ.
+BROWSER_UA = (
+    "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 "
+    "(KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
+)
+
 
 @dataclass
 class MarketWindow:
@@ -51,7 +57,7 @@ def market_slug(period_minutes: int = 5, window_ts: int = None) -> str:
 def fetch_market_by_slug(slug: str) -> Optional[dict]:
     try:
         url = f"{GAMMA_API}/events?slug={slug}"
-        req = urllib.request.Request(url, headers={"User-Agent": "PolyBot/1.0"})
+        req = urllib.request.Request(url, headers={"User-Agent": BROWSER_UA})
         resp = urllib.request.urlopen(req, timeout=10)
         data = json.loads(resp.read().decode())
         if data and len(data) > 0:

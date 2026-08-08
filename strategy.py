@@ -4,9 +4,10 @@ Edge: BTC moves on Binance. Polymarket order books take seconds to reprice.
 When BTC has moved significantly but the market hasn't fully priced it in,
 buy the correct side at a discount and hold to resolution.
 
-Entry gate (two filters):
+Entry gate (three filters):
   1. model_prob >= min_prob (default 80%)
   2. edge (prob - market_price) >= min_edge (default 5%)
+  3. Combined delta+efficiency: skip if delta < 0.12% AND eff_ratio < 0.40
 
 Model: Brownian motion with realized rolling vol (fallback 0.12).
 Sizing: Quarter-Kelly, $5–$25 per trade.
@@ -37,12 +38,14 @@ class StrategyConfig:
     min_prob: float = 0.80          # Minimum model probability to consider entry
     entry_window_start: int = 240   # Start evaluating at T-240s
     entry_window_end: int = 10      # Stop evaluating at T-10s
-    max_price: float = 0.90
+    max_price: float = 0.74
     min_price: float = 0.50
     min_btc_delta: float = 0.06     # min |btc_delta_pct| — below this signal is noise
     kelly_fraction: float = 0.25    # Quarter-Kelly (conservative)
     min_bet: float = 5.0            # Polymarket minimum notional
-    max_bet: float = 25.0           # Hard cap per trade
+    max_bet_pct: float = 0.10       # Max bet as % of bankroll (replaces fixed $25 cap)
+    min_eff_ratio: float = 0.40     # Skip if eff ratio below this AND delta below threshold
+    max_delta_for_eff_filter: float = 0.12  # Only apply eff filter when delta < this
 
 
 @dataclass
@@ -209,6 +212,7 @@ def get_skip_reason(
     seconds_remaining: float,
     config: "StrategyConfig" = None,
     realized_vol: float = None,
+    efficiency_ratio: float = None,
 ) -> str:
     """Return why evaluate() returned None. Used for signal logging."""
     if config is None:
@@ -221,6 +225,9 @@ def get_skip_reason(
     market_price = up_market_price if btc_delta_pct > 0 else down_market_price
     if market_price > config.max_price or market_price < config.min_price:
         return "price_out_of_range"
+    if efficiency_ratio is not None:
+        if abs(btc_delta_pct) < config.max_delta_for_eff_filter and efficiency_ratio < config.min_eff_ratio:
+            return "low_eff_ratio"
     vol = realized_vol if realized_vol is not None else 0.12
     true_prob = estimate_true_probability(btc_delta_pct, seconds_remaining, vol=vol)
     if true_prob < config.min_prob:
@@ -240,6 +247,7 @@ def evaluate(
     bankroll: float = 100.0,
     config: StrategyConfig = None,
     realized_vol: float = None,
+    efficiency_ratio: float = None,
 ) -> Optional[TradeSignal]:
     """Evaluate whether to enter a trade.
 
@@ -264,6 +272,11 @@ def evaluate(
     if market_price > config.max_price or market_price < config.min_price:
         return None
 
+    # Combined filter: low delta + choppy path = skip
+    if efficiency_ratio is not None:
+        if abs(btc_delta_pct) < config.max_delta_for_eff_filter and efficiency_ratio < config.min_eff_ratio:
+            return None
+
     vol = realized_vol if realized_vol is not None else 0.12
     true_prob = estimate_true_probability(btc_delta_pct, seconds_remaining, vol=vol)
 
@@ -280,7 +293,7 @@ def evaluate(
         bankroll=bankroll,
         fraction=config.kelly_fraction,
         min_bet=config.min_bet,
-        max_bet=config.max_bet,
+        max_bet=bankroll * config.max_bet_pct,
     )
 
     confidence = min(edge / 0.10, 1.0)

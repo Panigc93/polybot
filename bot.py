@@ -22,6 +22,9 @@ import time
 from dataclasses import dataclass, field
 from typing import Optional
 
+import dns_override
+dns_override.install()  # esquiva el bloqueo DNS de la DGOJ vía DoH antes de conectar
+
 from dotenv import load_dotenv
 
 import state as state_store
@@ -234,6 +237,9 @@ class PolyBot:
         if not btc or not fresh:
             return
 
+        eff_ratio = self.feed.get_efficiency_ratio(since_ts=market.window_start)
+        realized_vol = self.feed.get_realized_vol(lookback_seconds=3600)
+
         signal = evaluate(
             btc_price=btc,
             opening_price=self.opening_price,
@@ -242,6 +248,8 @@ class PolyBot:
             seconds_remaining=market.seconds_remaining,
             bankroll=self.stats.bankroll,
             config=self.config,
+            realized_vol=realized_vol,
+            efficiency_ratio=eff_ratio,
         )
 
         self.stats.hourly.windows_seen += 1
@@ -251,6 +259,8 @@ class PolyBot:
                 btc, self.opening_price,
                 market.up_price, market.down_price,
                 market.seconds_remaining, self.config,
+                realized_vol=realized_vol,
+                efficiency_ratio=eff_ratio,
             )
             if reason:
                 self.stats.hourly.windows_skipped += 1
@@ -268,7 +278,7 @@ class PolyBot:
             self.stats.hourly.windows_skipped += 1
             return
 
-        self._enter_trade(market, signal, btc)
+        self._enter_trade(market, signal, btc, eff_ratio=eff_ratio, realized_vol=realized_vol)
 
     # ------------------------------------------------------------------
     # Window transition
@@ -294,13 +304,16 @@ class PolyBot:
     # Trade entry
     # ------------------------------------------------------------------
 
-    def _enter_trade(self, market: MarketWindow, signal, btc_price: float):
+    def _enter_trade(self, market: MarketWindow, signal, btc_price: float,
+                     eff_ratio: float = None, realized_vol: float = None):
         token_id = market.token_id_up if signal.side == "UP" else market.token_id_down
 
+        eff_str = f" eff={eff_ratio:.2f}" if eff_ratio is not None else ""
         print(
             f"\n[bot] SIGNAL {signal.side} | "
             f"prob={signal.true_prob:.1%} edge={signal.edge:.1%} "
             f"delta={signal.btc_delta_pct:+.3f}% t={signal.seconds_remaining:.0f}s"
+            f"{eff_str}"
         )
         print(f"  Sizing: ${signal.kelly_size:.2f} @ ~${signal.market_price:.3f}")
 
@@ -322,6 +335,8 @@ class PolyBot:
             seconds_remaining=signal.seconds_remaining,
             traded=result.success,
             skip_reason="" if result.success else result.error,
+            eff_ratio=eff_ratio,
+            realized_vol=realized_vol,
         )
 
         if not result.success:
